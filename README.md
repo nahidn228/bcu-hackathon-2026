@@ -6,8 +6,8 @@ CareWatch is a real-time IoT care-home monitoring web application built with Nex
 
 ## Public Deployed URL
 
-- **Status:** Pending external Vercel + Supabase deployment (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for setup and webhook registration).
-- **Webhook Endpoint:** `POST /api/device-feed`
+- **Live App:** https://bcu-hackathon-2026.vercel.app/
+- **Webhook Endpoint:** `https://bcu-hackathon-2026.vercel.app/api/device-feed` (`POST`)
 
 ## Key Features
 
