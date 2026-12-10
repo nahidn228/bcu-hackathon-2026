@@ -95,13 +95,35 @@ export interface PossibleFallReport {
   reportCount: number;
   /** Always false on receipt: fall_detected reports a possible fall, not a confirmed fall. */
   confirmed: false;
+  acknowledged: boolean;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+}
+
+export interface DeviceEventRecord {
+  id: string;
+  eventType: IncomingDeviceMessage["type"];
+  deviceId: DeviceId | null;
+  eventTime: string;
+  payload: IncomingDeviceMessage;
+}
+
+export interface PillboxOpenEvent {
+  id: string;
+  residentId: ResidentId;
+  deviceId: PillboxDeviceId;
+  openedAt: string;
 }
 
 export interface CareHomeState {
   lastMessageAt: string | null;
   lastSnapshotAt: string | null;
+  lastHeartbeatAt: string | null;
   totalMessagesProcessed: number;
+  totalHeartbeats: number;
   residents: Record<WearableId, ResidentPositionState>;
   roomDevices: Record<RoomDeviceId, RoomDeviceStatus>;
   possibleFalls: PossibleFallReport[];
+  pillboxOpenEvents: PillboxOpenEvent[];
+  recentEvents: DeviceEventRecord[];
 }

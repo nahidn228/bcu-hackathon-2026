@@ -1,7 +1,10 @@
 import type {
   CareHomeState,
+  DeviceEventRecord,
   IncomingDeviceMessage,
+  PillboxDeviceId,
   PossibleFallReport,
+  ResidentId,
   ResidentPositionState,
   RoomDeviceId,
   RoomDeviceStatus,
@@ -16,10 +19,18 @@ import {
 
 export interface ProcessMessageResult {
   accepted: true;
-  type: IncomingDeviceMessage["type"];
+  type: IncomingDeviceMessage["type"] | "heartbeat";
   duplicate: boolean;
   fallReportId?: string;
 }
+
+const MAX_RECENT_EVENTS = 200;
+
+const RESIDENT_BY_PILLBOX: Record<PillboxDeviceId, ResidentId> = {
+  "A-pillbox": "resident-01",
+  "B-pillbox": "resident-02",
+  "C-pillbox": "resident-03",
+};
 
 const globalForStore = globalThis as typeof globalThis & {
   __careHomeState?: CareHomeState;
@@ -51,10 +62,14 @@ function createInitialState(): CareHomeState {
   return {
     lastMessageAt: null,
     lastSnapshotAt: null,
+    lastHeartbeatAt: null,
     totalMessagesProcessed: 0,
+    totalHeartbeats: 0,
     residents,
     roomDevices,
     possibleFalls: [],
+    pillboxOpenEvents: [],
+    recentEvents: [],
   };
 }
 
@@ -70,8 +85,7 @@ export function resetCareHomeState(): void {
 }
 
 export function getCareHomeState(): CareHomeState {
-  const state = getStore();
-  return structuredClone(state);
+  return structuredClone(getStore());
 }
 
 export function buildFallReportId(
@@ -81,12 +95,76 @@ export function buildFallReportId(
   return `${deviceId}::${occurredAt}`;
 }
 
+function recordPillboxOpeningIfTransitioned(
+  state: CareHomeState,
+  deviceId: RoomDeviceId,
+  previousState: RoomDeviceStatus["state"],
+  nextState: RoomDeviceStatus["state"],
+  eventTime: string
+): void {
+  if (!deviceId.endsWith("-pillbox")) return;
+  if (nextState !== "open" || previousState === "open") return;
+
+  const pillboxId = deviceId as PillboxDeviceId;
+  const residentId = RESIDENT_BY_PILLBOX[pillboxId];
+  state.pillboxOpenEvents.push({
+    id: `${pillboxId}::${eventTime}`,
+    residentId,
+    deviceId: pillboxId,
+    openedAt: eventTime,
+  });
+}
+
+function appendRecentEvent(
+  state: CareHomeState,
+  event: DeviceEventRecord
+): void {
+  state.recentEvents.unshift(event);
+  if (state.recentEvents.length > MAX_RECENT_EVENTS) {
+    state.recentEvents.length = MAX_RECENT_EVENTS;
+  }
+}
+
+export function processHeartbeat(receivedAt = new Date().toISOString()): ProcessMessageResult {
+  const state = getStore();
+  state.lastHeartbeatAt = receivedAt;
+  state.totalHeartbeats += 1;
+
+  return {
+    accepted: true,
+    type: "heartbeat",
+    duplicate: false,
+  };
+}
+
+export function acknowledgeFallReport(
+  fallReportId: string,
+  acknowledgedBy = "Care Staff"
+): PossibleFallReport | null {
+  const state = getStore();
+  const report = state.possibleFalls.find((item) => item.id === fallReportId);
+  if (!report) return null;
+
+  report.acknowledged = true;
+  report.acknowledgedAt = new Date().toISOString();
+  report.acknowledgedBy = acknowledgedBy;
+  return structuredClone(report);
+}
+
 export function processDeviceMessage(
   message: IncomingDeviceMessage
 ): ProcessMessageResult {
   const state = getStore();
   state.lastMessageAt = message.time;
   state.totalMessagesProcessed += 1;
+
+  appendRecentEvent(state, {
+    id: `${message.type}::${message.time}::${state.totalMessagesProcessed}`,
+    eventType: message.type,
+    deviceId: "deviceId" in message ? message.deviceId : null,
+    eventTime: message.time,
+    payload: message,
+  });
 
   if (message.type === "state_snapshot") {
     state.lastSnapshotAt = message.time;
@@ -101,6 +179,13 @@ export function processDeviceMessage(
         };
       } else {
         const current = state.roomDevices[reading.deviceId];
+        recordPillboxOpeningIfTransitioned(
+          state,
+          reading.deviceId,
+          current.state,
+          reading.state,
+          message.time
+        );
         state.roomDevices[reading.deviceId] = {
           ...current,
           state: reading.state,
@@ -118,6 +203,13 @@ export function processDeviceMessage(
 
   if (message.type === "state_change") {
     const current = state.roomDevices[message.deviceId];
+    recordPillboxOpeningIfTransitioned(
+      state,
+      message.deviceId,
+      current.state,
+      message.state,
+      message.time
+    );
     state.roomDevices[message.deviceId] = {
       ...current,
       state: message.state,
@@ -160,6 +252,9 @@ export function processDeviceMessage(
     lastReportedAt: message.time,
     reportCount: 1,
     confirmed: false,
+    acknowledged: false,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
   };
 
   state.possibleFalls.unshift(newReport);

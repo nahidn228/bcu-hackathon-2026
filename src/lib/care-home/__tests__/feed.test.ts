@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { handleFeedPayload } from "@/lib/device-feed/processor";
 import {
   MOCK_DEV_FEED_SEQUENCE,
   MOCK_DOOR_STATE_CHANGE,
@@ -8,6 +9,7 @@ import {
 } from "../mock-data";
 import { incomingDeviceMessageSchema } from "../schema";
 import {
+  acknowledgeFallReport,
   getCareHomeState,
   processDeviceMessage,
   resetCareHomeState,
@@ -152,5 +154,49 @@ describe("processDeviceMessage & care home store", () => {
 
     const state = getCareHomeState();
     expect(state.possibleFalls).toHaveLength(2);
+  });
+
+  it("handles heartbeat separately without creating device events", async () => {
+    const res = await handleFeedPayload({ type: "heartbeat" });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.result.type).toBe("heartbeat");
+    }
+
+    const state = getCareHomeState();
+    expect(state.totalHeartbeats).toBe(1);
+    expect(state.lastHeartbeatAt).not.toBeNull();
+    expect(state.totalMessagesProcessed).toBe(0);
+    expect(state.recentEvents).toHaveLength(0);
+  });
+
+  it("rejects invalid payloads with status 400", async () => {
+    const res = await handleFeedPayload({ type: "unknown_type" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("records pillbox opening once on transition and ignores repeated open snapshots", () => {
+    processDeviceMessage(MOCK_INITIAL_SNAPSHOT); // C-pillbox is open
+    processDeviceMessage(MOCK_INITIAL_SNAPSHOT); // Still open in next snapshot
+
+    const state = getCareHomeState();
+    const priyaOpenings = state.pillboxOpenEvents.filter(
+      (ev) => ev.residentId === "resident-03"
+    );
+    expect(priyaOpenings).toHaveLength(1);
+  });
+
+  it("acknowledges a fall report without deleting it", () => {
+    const first = processDeviceMessage(MOCK_POSSIBLE_FALL_FIRST);
+    const acked = acknowledgeFallReport(first.fallReportId!, "Nurse Elena");
+    expect(acked?.acknowledged).toBe(true);
+    expect(acked?.acknowledgedBy).toBe("Nurse Elena");
+
+    const state = getCareHomeState();
+    expect(state.possibleFalls).toHaveLength(1);
+    expect(state.possibleFalls[0].acknowledged).toBe(true);
   });
 });
