@@ -5,12 +5,13 @@ import { MedicationPanel } from "@/components/medications/medication-panel";
 import { useDashboard } from "@/hooks/use-dashboard";
 
 export default function MedicationsPage() {
-  const { data, error, isLoading } = useDashboard();
+  const { data, error, isLoading, effectiveConnectionStatus } = useDashboard();
 
   return (
     <AppShell
-      connectionStatus={data?.connectionStatus}
+      connectionStatus={effectiveConnectionStatus}
       ukTime={data?.ukTime}
+      lastUpdateAt={data?.lastMessageAt}
       activeAlertsCount={data?.monitoring.activeRedAlerts}
     >
       <div className="mb-4">
@@ -24,14 +25,17 @@ export default function MedicationsPage() {
       </div>
 
       {error ? (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-[#991B1B]">
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-[#991B1B]"
+        >
           {error}
         </div>
       ) : null}
 
-      {isLoading || !data ? (
+      {isLoading && !data ? (
         <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
-      ) : (
+      ) : !data ? null : (
         <MedicationPanel dashboard={data} />
       )}
     </AppShell>

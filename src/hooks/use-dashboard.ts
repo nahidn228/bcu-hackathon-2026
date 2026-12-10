@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DashboardResponse } from "@/types/dashboard";
 
 const POLL_INTERVAL_MS = 2000;
 
-async function requestDashboard(): Promise<DashboardResponse> {
-  const response = await fetch("/api/dashboard", { cache: "no-store" });
+async function requestDashboard(
+  signal?: AbortSignal
+): Promise<DashboardResponse> {
+  const response = await fetch("/api/dashboard", {
+    cache: "no-store",
+    signal,
+  });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as {
       error?: string;
@@ -18,55 +23,80 @@ async function requestDashboard(): Promise<DashboardResponse> {
   return (await response.json()) as DashboardResponse;
 }
 
+export type EffectiveConnectionStatus =
+  | "connected"
+  | "waiting"
+  | "stale"
+  | "unavailable";
+
 export function useDashboard() {
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const inFlightRef = useRef(false);
 
-  const fetchDashboard = useCallback(async () => {
+  const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+
     try {
-      const json = await requestDashboard();
-      setData(json);
-      setError(null);
+      const json = await requestDashboard(signal);
+      if (!signal?.aborted) {
+        setData(json);
+        setError(null);
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to fetch dashboard data"
-      );
+      if (err instanceof Error && err.name === "AbortError") return;
+      if (!signal?.aborted) {
+        setError(
+          err instanceof Error ? err.message : "Failed to fetch dashboard data"
+        );
+      }
     } finally {
-      setIsLoading(false);
+      inFlightRef.current = false;
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     const poll = async () => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       try {
-        const json = await requestDashboard();
-        if (!cancelled) {
+        const json = await requestDashboard(controller.signal);
+        if (!controller.signal.aborted) {
           setData(json);
           setError(null);
         }
       } catch (err) {
-        if (!cancelled) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        if (!controller.signal.aborted) {
           setError(
-            err instanceof Error ? err.message : "Failed to fetch dashboard data"
+            err instanceof Error
+              ? err.message
+              : "Failed to fetch dashboard data"
           );
         }
       } finally {
-        if (!cancelled) {
+        inFlightRef.current = false;
+        if (!controller.signal.aborted) {
           setIsLoading(false);
         }
       }
     };
 
     void poll();
+
     const timer = setInterval(() => {
       void poll();
     }, POLL_INTERVAL_MS);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       clearInterval(timer);
     };
   }, []);
@@ -87,16 +117,22 @@ export function useDashboard() {
         };
         throw new Error(body.error ?? "Failed to acknowledge alert");
       }
+      inFlightRef.current = false;
       await fetchDashboard();
     },
     [fetchDashboard]
   );
 
+  const effectiveConnectionStatus: EffectiveConnectionStatus = error
+    ? "unavailable"
+    : (data?.connectionStatus ?? "waiting");
+
   return {
     data,
     error,
     isLoading,
-    refresh: fetchDashboard,
+    effectiveConnectionStatus,
+    refresh: () => fetchDashboard(),
     acknowledgeAlert,
   };
 }

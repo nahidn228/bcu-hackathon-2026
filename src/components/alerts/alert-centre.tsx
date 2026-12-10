@@ -3,26 +3,50 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import type { DashboardResponse } from "@/types/dashboard";
+import { RESIDENTS } from "@/lib/care-home/constants";
 import { formatUkDateTime } from "@/lib/timezone/uk-time";
 import { StatusBadge } from "@/components/ui/status-badge";
 
 export function AlertCentre({
   dashboard,
   onAcknowledge,
+  showFilters = false,
 }: {
   dashboard: DashboardResponse;
   onAcknowledge: (alertId: string) => Promise<void>;
+  showFilters?: boolean;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [priorityFilter, setPriorityFilter] = useState<
+    "all" | "red" | "amber"
+  >("all");
+  const [residentFilter, setResidentFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "unacknowledged" | "acknowledged"
+  >("all");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
 
   const handleAck = async (id: string) => {
     setBusyId(id);
     try {
       await onAcknowledge(id);
+      setConfirmId(null);
     } finally {
       setBusyId(null);
     }
   };
+
+  const filteredAlerts = dashboard.possibleFalls.filter((alert) => {
+    const priority = alert.acknowledged ? "amber" : "red";
+    if (priorityFilter !== "all" && priority !== priorityFilter) return false;
+    if (residentFilter !== "all" && alert.residentId !== residentFilter)
+      return false;
+    if (typeFilter !== "all" && typeFilter !== "fall_detected") return false;
+    if (statusFilter === "unacknowledged" && alert.acknowledged) return false;
+    if (statusFilter === "acknowledged" && !alert.acknowledged) return false;
+    return true;
+  });
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -42,10 +66,73 @@ export function AlertCentre({
         />
       </div>
 
-      {dashboard.possibleFalls.length === 0 ? (
+      {showFilters ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label="Filter by priority"
+            value={priorityFilter}
+            onChange={(e) =>
+              setPriorityFilter(e.target.value as "all" | "red" | "amber")
+            }
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[#17324D]"
+          >
+            <option value="all">All priorities</option>
+            <option value="red">Red (Unacknowledged)</option>
+            <option value="amber">Reviewed</option>
+          </select>
+
+          <select
+            aria-label="Filter by resident"
+            value={residentFilter}
+            onChange={(e) => setResidentFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[#17324D]"
+          >
+            <option value="all">All residents</option>
+            {RESIDENTS.map((r) => (
+              <option key={r.residentId} value={r.residentId}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by alert type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[#17324D]"
+          >
+            <option value="all">All alert types</option>
+            <option value="fall_detected">fall_detected</option>
+          </select>
+
+          <select
+            aria-label="Filter by acknowledgement status"
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(
+                e.target.value as "all" | "unacknowledged" | "acknowledged"
+              )
+            }
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[#17324D]"
+          >
+            <option value="all">All statuses</option>
+            <option value="unacknowledged">Unacknowledged</option>
+            <option value="acknowledged">Acknowledged</option>
+          </select>
+        </div>
+      ) : null}
+
+      {filteredAlerts.length === 0 ? (
         <div className="flex items-center gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm text-[#64748B]">
-          <CheckCircle2 className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
-          <span>No possible-fall alerts recorded yet.</span>
+          <CheckCircle2
+            className="h-4 w-4 text-[#16A34A]"
+            aria-hidden="true"
+          />
+          <span>
+            {dashboard.possibleFalls.length === 0
+              ? "No possible-fall alerts recorded yet."
+              : "No alerts match the selected filters."}
+          </span>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -62,7 +149,7 @@ export function AlertCentre({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {dashboard.possibleFalls.map((alert) => (
+              {filteredAlerts.map((alert) => (
                 <tr key={alert.id} className="align-top">
                   <td className="py-2.5 pr-3">
                     <StatusBadge
@@ -113,14 +200,34 @@ export function AlertCentre({
                   </td>
                   <td className="py-2.5 text-right">
                     {!alert.acknowledged ? (
-                      <button
-                        type="button"
-                        disabled={busyId === alert.id}
-                        onClick={() => void handleAck(alert.id)}
-                        className="rounded-md bg-[#17324D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E4163] disabled:opacity-50"
-                      >
-                        {busyId === alert.id ? "Saving..." : "Acknowledge"}
-                      </button>
+                      confirmId === alert.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId === alert.id}
+                            onClick={() => void handleAck(alert.id)}
+                            className="rounded-md bg-[#DC2626] px-2 py-1 text-xs font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+                          >
+                            {busyId === alert.id ? "Saving..." : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === alert.id}
+                            onClick={() => setConfirmId(null)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-[#64748B] hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmId(alert.id)}
+                          className="rounded-md bg-[#17324D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E4163]"
+                        >
+                          Acknowledge
+                        </button>
+                      )
                     ) : (
                       <span className="text-[11px] text-[#64748B]">Done</span>
                     )}
